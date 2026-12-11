@@ -10,7 +10,7 @@
 3. 🪰 多頻率驅蚊驅蟲器
 4. 🚨 一鍵求救與 GPS 定位
 5. 🔍 Kimi AI 動植物識別（固定 kimi-k2.6）
-6. 📍 共享定位（建立/加入房間，地圖即時顯示成員名字與位置）
+6. 📍 共享定位房間（建立/加入房間，地圖即時顯示成員名字與位置）
 
 執行：
     streamlit run 發明原型.py
@@ -28,10 +28,8 @@ import math
 import json
 import base64
 import html
-import io
 import secrets
 import uuid
-from PIL import Image
 
 # ============================================================
 # 🔑 Kimi API Key —— 由 st.secrets 讀取（不再寫死在程式碼中）
@@ -53,18 +51,18 @@ KIMI_MODEL = "kimi-k2.6"
 # ============================================================
 
 # ============================================================
-# 🔥 Firebase Web 配置（共享定位功能用）★ 需自行填入 ★
+# 🔥 Firebase Web 配置（共享定位房間功能用）★ 需自行填入 ★
 # ------------------------------------------------------------
 # 共享定位需要一個免費的 Firebase Realtime Database（用 Google 帳號即可建立）：
 #   ① 前往 https://console.firebase.google.com 建立專案（Spark 免費方案）
-#   ② 建立 Realtime Database，並貼上《共享定位部署指南.md》中的安全規則
+#   ② 建立 Realtime Database，並貼上《共享定位房間部署指南.md》中的安全規則
 #   ③ 專案設定 → 一般 →「你的應用程式」新增 Web 應用程式，取得「Web API Key」
 #   ④ 在 Realtime Database 頁面取得資料庫網址（databaseURL）
 # 把下面兩個常數換成你自己的值即可啟用。這組 Web 配置本來就設計為可公開，
-# 安全由資料庫安全規則把關。未設定前，「共享定位」頁會顯示引導說明，
-# 其他功能完全不受影響。詳細圖文步驟請見《共享定位部署指南.md》。
+# 安全由資料庫安全規則把關。未設定前，「共享定位房間」頁會顯示引導說明，
+# 其他功能完全不受影響。詳細圖文步驟請見《共享定位房間部署指南.md》。
 # ============================================================
-FIREBASE_API_KEY = "AIzaSyDkCFr-N3syeX5_cOLwVMyxEA_cuEH1ZYcE"
+FIREBASE_API_KEY = "AIzaSyDkCFr-N3syeX5_cOLwVMyxEA_cuEH1ZYc"
 FIREBASE_DATABASE_URL = "https://eco-family-location-default-rtdb.asia-southeast1.firebasedatabase.app"
 
 # 房間碼字元表：4 位英數字，已剔除易混淆的 0、1、I、O
@@ -72,128 +70,17 @@ SL_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 # Firebase 是否已完成設定（未設定時房間頁僅顯示引導，不渲染地圖）
 FIREBASE_CONFIGURED = (
-    FIREBASE_API_KEY != "AIzaSyDkCFr-N3syeX5_cOLwVMyxEA_cuEH1ZYcE"
-    and FIREBASE_DATABASE_URL != "https://eco-family-location-default-rtdb.asia-southeast1.firebasedatabase.app"
+    FIREBASE_API_KEY != "PUT_YOUR_FIREBASE_WEB_API_KEY_HERE"
+    and FIREBASE_DATABASE_URL != "https://PUT_YOUR_FIREBASE_RTDB_URL_HERE"
 )
 
-
-# ============================================================
-# 📱 App 圖標（綠底白四葉草，180×180，內嵌 base64）
-# ------------------------------------------------------------
-# 真機實測（iPhone Safari）：iOS 不採用 data: URI 的
-# apple-touch-icon，加入主畫面時回退抓網頁 favicon。
-# 因此這裡同時把它設為 page_icon（favicon 治本），
-# 下方注入塊的 apple-touch-icon 作為支援時的加分項保留。
-# ============================================================
-_APP_ICON_180_B64 = (
-    "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAMAAAAKE/YAAAADAFBMVEX///////7+//7+/v79/v79"
-    "/v39/f38/fzy9/Le69/A28KaxJxqsW1KrE5Jqk1IqUxio2VTn1dTnldSn1ZJp01Pn1NOnlJHqEtH"
-    "p0tGpkpGpUpFpUpFpElFo0lEo0hEokhEoUhDoUhDoUdDoEdCoEdCn0dCn0ZEnkhCnkZBnkVVnVhS"
-    "nFZSm1VRnFVRmlVRmlRRmVVQnFRQmlRQmVNOnFJOm1JOmlFPmVNPmFNNmVFKnE5Kmk5Gm0pKmU5G"
-    "mUpDnEdBnUZBnUVBnEVAnEVAnERDmkdBm0VAm0RAmkRCmEdAmUQ/m0Q/mkM/mUM+mUM+mEI7mUBQ"
-    "l1ROl1NOllNOllJOlVJNlVJNlFFLl09MlFFMlFBLlFBOklJMk1BMklBMkU9LkU9Nj1BLkE5GlkpC"
-    "lkdHkktKj05Kjk1Jjk1KjU1JjU1JjUxIjUxKjE9IjExIjEtIi01HjExHi0xHi0tHiktGi0pGiktG"
-    "iUtGiUpGiEpGiElGh0lEikhEiEhFh0lFh0hDh0dAl0Q+lkI/lUM9l0E9lkE9lUI8lkE8lUE8lUA7"
-    "lT89lEE7lEA7kz89kEE2lTo6kj86kj40kjk6kT86kT44kT05kD45kD05jz04jz04jzw0kDg7jT84"
-    "jj04jjw4jDw3jjw3jTw3jTs3jDw3jDs2jDs/iEM2izs2izo2ijo0ijk1iTo1iTkyiTY1iDk0iDk0"
-    "iDguiDM0hzgyhzdFhkhEhkhEhUlEhUhEhUdEhEdChUZDhEhDhEdDhEZChEZEg0hDg0dDg0ZDgkdC"
-    "g0ZCgkZCgkVCgUZBg0ZBgUY+hUM/hEM7hT8+gkI6gj42hTszhjgzhjczhTc2gzo1gToyhTcyhDcy"
-    "hDYxhDYygzcxgzYxgzUxgjUxgTYugzIwgTRBgEZBgEVAgEU/gENAf0VAf0Q/f0Q/fkQ/fUQ/fUM/"
-    "fEM/fEI+e0I+ekI+ekE4fz01fzkyfzcwgDUwfjUvgDQvfzMvfjQufjMrfjA9ekE8eUA8eEA7dz87"
-    "dj86dT80eTktfDGucdTGAAASwElEQVR42tXcDXwTZZ4H8OcSh2Qyowb50EVXcBdukS1U5MVqoaUH"
-    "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"
-)
-_APP_ICON_IMG = Image.open(io.BytesIO(base64.b64decode(_APP_ICON_180_B64)))
 
 # ============================================================
 # 頁面設定（必須是第一個 st 命令）
 # ============================================================
 st.set_page_config(
     page_title="絲野仙蹤 Eco-Family",
-    page_icon=_APP_ICON_IMG,
+    page_icon="🍀",
     layout="centered",
     initial_sidebar_state="collapsed"
 )
@@ -250,7 +137,7 @@ if "selected_insect_freq" not in st.session_state:
 if "current_page" not in st.session_state:
     st.session_state.current_page = "menu"
 
-# 共享定位狀態
+# 共享定位房間狀態
 if "sl_nickname" not in st.session_state:
     st.session_state.sl_nickname = ""
 if "sl_room_code" not in st.session_state:
@@ -367,42 +254,6 @@ css_text = (
 st.markdown(f"<style>{css_text}</style>", unsafe_allow_html=True)
 
 
-# ============================================================
-# 📱 加入主畫面支援（iOS Safari / Android Chrome 添加到主屏幕）
-# ------------------------------------------------------------
-# 說明：_APP_ICON_180_B64 已在 set_page_config 前定義（兼作 favicon）。
-# Streamlit 的 /manifest.json 是打包資源表，並非 Web App Manifest，
-# 而 st.markdown 直接注入的標籤只會落在 <body>（iOS Safari 對 head 外的
-# apple-touch-icon 支援不穩定）。因此這裡用隱藏 srcdoc iframe
-# （sandbox=allow-scripts allow-same-origin，同源可存取父頁），由腳本把
-# 圖標與 meta 標籤寫進父頁 <head>；帶 id 去重判斷，rerun 不會重複堆疊。
-# ============================================================
-_PWA_HEAD_TAGS = (
-    '<link id="ecofamily-app-icon" rel="apple-touch-icon" '
-    'sizes="180x180" href="data:image/png;base64,' + _APP_ICON_180_B64 + '">'
-    '<meta name="apple-mobile-web-app-capable" content="yes">'
-    '<meta name="apple-mobile-web-app-status-bar-style" content="default">'
-    '<meta name="apple-mobile-web-app-title" content="絲野仙蹤">'
-    '<meta name="theme-color" content="#1B5E20">'
-)
-_pwa_script = (
-    '<scr' + 'ipt>'
-    '(function(){try{'
-    'var d=window.parent.document;'
-    'if(d.getElementById("ecofamily-app-icon"))return;'
-    'd.head.insertAdjacentHTML("beforeend",' + json.dumps(_PWA_HEAD_TAGS) + ');'
-    '}catch(e){}})();'
-    '</scr' + 'ipt>'
-)
-st.markdown(
-    '<iframe srcdoc="' + html.escape(_pwa_script) + '" '
-    'sandbox="allow-scripts allow-same-origin" '
-    'style="width:0;height:0;border:0;position:absolute;" aria-hidden="true" '
-    'title="pwa"></iframe>',
-    unsafe_allow_html=True,
-)
-
-
 
 # ============================================================
 # 工具函式
@@ -509,11 +360,11 @@ def build_system_prompt(style):
 
 
 # ============================================================
-# 📍 共享定位：即時地圖 iframe 產生器（Leaflet + Firebase）
+# 📍 共享定位房間：即時地圖 iframe 產生器（Leaflet + Firebase）
 # ============================================================
 def build_share_map_html():
     """
-    組出「共享定位」即時地圖的完整 HTML，交由 components.html 以 iframe 呈現。
+    組出「共享定位房間」即時地圖的完整 HTML，交由 components.html 以 iframe 呈現。
     iframe 內自包含三個模組（位置資料與資料庫直連，不經過 Streamlit 伺服器）：
       ① 定位上報：watchPosition 節流（間隔 ≥5 秒且位移 ≥10 公尺才寫入資料庫）
       ② 即時顯示：onValue 監聽房間成員，即時更新 Leaflet marker（自己綠色、他人藍色，
@@ -540,7 +391,7 @@ def build_share_map_html():
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>共享定位</title>
+<title>共享定位房間</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
@@ -1194,7 +1045,7 @@ elif st.session_state.current_page == "eco_identify":
                 )
 
 # ============================================================
-# 📍 共享定位（Leaflet 地圖 + Firebase Realtime Database）
+# 📍 共享定位房間（Leaflet 地圖 + Firebase Realtime Database）
 # ============================================================
 elif st.session_state.current_page == "share_location":
     st.markdown('<div class="back-btn">', unsafe_allow_html=True)
@@ -1225,7 +1076,7 @@ elif st.session_state.current_page == "share_location":
             '<div class="card" style="border-left:5px solid #E65100;background:linear-gradient(135deg,#FFF3E0,#FFECB3);">'
             '<h4 style="margin-top:0;color:#BF360C;">🛠️ 尚未設定 Firebase 配置</h4>'
             '<p style="font-size:0.85rem;color:#BF360C;margin-bottom:6px;">共享定位需要一個免費的 Firebase Realtime Database '
-            '（用 Google 帳號即可建立，約 10 分鐘）。請依照隨本程式交付的<b>《共享定位部署指南.md》</b>操作：</p>'
+            '（用 Google 帳號即可建立，約 10 分鐘）。請依照隨本程式交付的<b>《共享定位房間部署指南.md》</b>操作：</p>'
             '<p style="font-size:0.85rem;color:#BF360C;margin:0;">① 到 <b>console.firebase.google.com</b> 建立專案（Spark 免費方案）→ '
             '② 建立 Realtime Database 並貼上安全規則 → ③ 把程式碼最上方的 <b>FIREBASE_API_KEY</b> 與 '
             '<b>FIREBASE_DATABASE_URL</b> 換成你自己的配置。完成後本頁即可正常使用。</p></div>',
@@ -1266,7 +1117,7 @@ elif st.session_state.current_page == "share_location":
             )
             components.html(build_share_map_html(), height=520)
         else:
-            st.info("房間已建立 ✅ 完成《共享定位部署指南.md》中的 Firebase 設定後，這裡就會顯示即時地圖。")
+            st.info("房間已建立 ✅ 完成《共享定位房間部署指南.md》中的 Firebase 設定後，這裡就會顯示即時地圖。")
     elif pending_join:
         st.markdown(
             '<div class="card" style="border-left:5px solid #00695C;background:linear-gradient(135deg,#E0F2F1,#E8F5E9);">'
